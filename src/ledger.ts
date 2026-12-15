@@ -2,9 +2,9 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "./config.ts";
 
-export type Kind = "quick" | "standard" | "deep" | "image";
+export type Kind = "quick" | "standard" | "deep" | "image" | "work-small" | "work-medium" | "work-large";
 // Rough relative cost against the ChatGPT plan, used only for the daily cap.
-export const UNITS: Record<Kind, number> = { quick: 1, standard: 2, deep: 4, image: 6 };
+export const UNITS: Record<Kind, number> = { quick: 1, standard: 2, deep: 4, image: 6, "work-small": 1, "work-medium": 3, "work-large": 6 };
 
 export interface Entry { at: string; kind: Kind; units: number; input: number; cached: number; output: number }
 const file = () => join(config.stateDir, "usage.jsonl");

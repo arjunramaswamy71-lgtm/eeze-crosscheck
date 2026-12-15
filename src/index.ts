@@ -11,18 +11,23 @@ import { financials } from "./finance/sec.ts";
 import { budget, comps, portfolio } from "./finance/simple.ts";
 import { makeImage } from "./image.ts";
 import { jobResult, startJob, type Reply } from "./jobs.ts";
+import { assign, revise } from "./work.ts";
 import { today } from "./ledger.ts";
 import * as memory from "./memory.ts";
 
 ensureDirs();
 
-const server = new McpServer({ name: "eeze-crosscheck", version: "1.0.2" }, {
-  instructions: `Claude leads and makes the final call. Crosscheck adds a local finance engine, shared notes, and Astra (ChatGPT's model) as a second opinion.
+const server = new McpServer({ name: "eeze-crosscheck", version: "1.1.0" }, {
+  instructions: `Claude is the manager: it owns the goal, the plan, the judgement and the final answer. Astra (ChatGPT's model) is the worker and the second opinion. Crosscheck also has a local finance engine and shared notes.
 - Start of real work on a project, company or finance question: memory_search first.
-- Numbers: use value_dcf, value_comps, portfolio_check or budget_check instead of mental arithmetic. They run locally and cost nothing.
-- Second opinion: call astra_review on your own for valuations, financial models, hard bugs and high-stakes maths, or whenever the user asks. Skip it for everyday questions. Form your own answer first, and send the key inputs and conclusion, not the whole chat.
+- Manage: for a job with several parts, make the plan yourself, then sort the parts. Keep strategy, judgement calls, anything needing this chat, and small tasks. Hand clear, checkable, time-consuming parts to astra_work: building a module, crunching a dataset, writing tests, first drafts of long material. Briefing costs usage too, so don't delegate what you could do in a few lines.
+- Brief well: say what to do, how to do it, what to avoid, and how you'll check it. One job per brief. Pick the smallest size that will do.
+- Never pass on the worker's output unchecked. Test it against your brief, send weak work back with astra_revise and exact reasons, then combine the parts yourself. Tell the user in a line what the worker did and what you corrected.
+- Changes to a project are made on a copy. Review the patch, then apply it yourself.
+- Numbers: use value_dcf, value_comps, portfolio_check or budget_check instead of mental arithmetic or the worker. They run locally and cost nothing.
+- Second opinion: call astra_review on your own answers for valuations, financial models, hard bugs and high-stakes maths, or whenever the user asks. Form your own answer first, and send the key inputs and conclusion, not the whole chat. Don't ask it to review work it did itself.
 - Astra can be wrong. Verify each point, use astra_rebut at most once, then debate_close. Tell the user what changed and what is still disputed.
-- Images, photos and illustrations: astra_image.
+- Images, photos and illustrations: astra_image. You decide the concept and write the prompt.
 - Save durable facts, decisions and model assumptions with memory_save. Never save passwords or account numbers.
 - Personal finance goes to Astra only as totals by category.`,
 });
@@ -41,7 +46,7 @@ const reviewShape = {
 };
 server.registerTool("astra_review", { title: "Ask Astra to challenge this", description: "Has ChatGPT's Astra model attack your answer and recompute the numbers. Uses the ChatGPT plan's limits.", inputSchema: reviewShape, annotations: { readOnlyHint: false, openWorldHint: true } },
   async (a) => {
-    if (a.repo_path && (!isAbsolute(a.repo_path) || !existsSync(a.repo_path) || !statSync(a.repo_path).isDirectory())) throw new Error("repo_path must be an existing folder, written in full.");
+    folderArg(a.repo_path);
     return startJob(async () => text(await review({ title: a.title, subject: a.subject, claim: a.claim, context: a.context, notes: a.note_ids, repo: a.repo_path, depth: a.depth })));
   });
 
@@ -50,6 +55,28 @@ server.registerTool("astra_rebut", { title: "Argue back", description: "Round 2 
 
 server.registerTool("debate_close", { title: "Record the final call", description: "Ends a debate with your decision and saves it to the notes.", inputSchema: { debate_id: z.string(), decision: z.string().max(3000), what_changed: z.string().max(2000), unresolved: z.string().max(2000).optional() }, annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false } },
   async (a) => text(close(a.debate_id, a.decision, a.what_changed, a.unresolved)));
+
+const folderArg = (p?: string) => {
+  if (p && (!isAbsolute(p) || !existsSync(p) || !statSync(p).isDirectory())) throw new Error("The folder must already exist and be written in full.");
+  return p;
+};
+server.registerTool("astra_work", { title: "Give Astra a job", description: "Hands one well-defined piece of work to ChatGPT's model. You plan and check, it does the labour. Uses the ChatGPT plan's limits.",
+  inputSchema: {
+    title: z.string().max(80), brief: z.string().max(20_000).describe("What to do, the approach to follow, and what to avoid"),
+    done_when: z.array(z.string().max(500)).min(1).max(12).describe("Checks the finished work must pass"),
+    context: z.string().max(40_000).optional().describe("Data and facts it needs. Totals only for personal finance"),
+    note_ids: z.array(z.string()).max(5).optional(),
+    project_path: z.string().optional().describe("Absolute folder to work on. It gets a copy, and you get a patch"),
+    needs_folder: z.boolean().default(false).describe("True if it must run code or produce files without a project"),
+    size: z.enum(["small", "medium", "large"]).default("medium").describe("small = routine, large = hard or long"),
+  }, annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true } },
+  async (a) => {
+    const project = folderArg(a.project_path);
+    return startJob(async () => text(await assign({ title: a.title, brief: a.brief, doneWhen: a.done_when, context: a.context, notes: a.note_ids, project, folder: a.needs_folder, size: a.size })));
+  });
+
+server.registerTool("astra_revise", { title: "Send work back", description: "Returns a job to the worker with exact corrections. Twice at most.", inputSchema: { work_id: z.string(), feedback: z.string().max(10_000).describe("What is wrong and what right looks like") }, annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true } },
+  async (a) => startJob(async () => text(await revise(a.work_id, a.feedback))));
 
 server.registerTool("astra_image", { title: "Make an image", description: "Creates a photo or illustration with ChatGPT's image model and saves it. Costs several times more of the ChatGPT plan than a question.", inputSchema: { prompt: z.string().max(4000), shape: z.enum(["square", "landscape", "portrait"]).default("square"), reference_paths: z.array(z.string()).max(4).optional() }, annotations: { readOnlyHint: false, openWorldHint: true } },
   async (a) => startJob(() => makeImage(a.prompt, a.shape, a.reference_paths)));

@@ -111,12 +111,16 @@ export async function findCodex(): Promise<Codex> {
   return (chosen = best.codex);
 }
 
-/** We skip the user's Codex config, but still need to know where it keeps the sign-in. */
-function credentialStore(): string[] {
-  try {
-    const m = readFileSync(join(process.env.CODEX_HOME || join(homedir(), ".codex"), "config.toml"), "utf8").match(/^cli_auth_credentials_store\s*=\s*"(file|keyring|auto)"/m);
-    return m ? ["-c", `cli_auth_credentials_store="${m[1]}"`] : [];
-  } catch { return []; }
+/** We skip the user's Codex config, but still need where it keeps the sign-in and which Windows sandbox is set up. */
+function carriedSettings(): string[] {
+  let text: string;
+  try { text = readFileSync(join(process.env.CODEX_HOME || join(homedir(), ".codex"), "config.toml"), "utf8"); } catch { return []; }
+  const out: string[] = [];
+  const store = text.match(/^cli_auth_credentials_store\s*=\s*"(file|keyring|auto)"/m);
+  if (store) out.push("-c", `cli_auth_credentials_store="${store[1]}"`);
+  const sandbox = text.match(/^\[windows\][^[]*?^sandbox\s*=\s*"(elevated|unelevated|mxc)"/m);
+  if (sandbox) out.push("-c", `windows.sandbox="${sandbox[1]}"`);
+  return out;
 }
 
 function childEnv() {
@@ -174,6 +178,8 @@ export interface RunOptions {
   resume?: string;
   /** Folder Codex may read. Without one it gets no shell at all. */
   repo?: string;
+  /** Folder Codex may read, run code in and change. */
+  workspace?: string;
   image?: boolean;
   attachments?: string[];
 }
@@ -187,16 +193,17 @@ export async function runCodex(o: RunOptions): Promise<RunResult> {
     const empty = join(scratch, "empty");
     mkdirSync(empty);
     const off = [...FEATURES_OFF];
-    if (!o.repo) off.push("shell_tool", "unified_exec");
+    const folder = o.workspace ?? o.repo;
+    if (!folder) off.push("shell_tool", "unified_exec");
     if (!o.image) off.push("image_generation", "view_image");
     const settings: Record<string, unknown> = {
       approval_policy: "never",
-      sandbox_mode: "read-only",
+      sandbox_mode: o.workspace ? "workspace-write" : "read-only",
       web_search: "disabled",
       model_reasoning_effort: o.effort,
       project_doc_max_bytes: 0,
-      include_environment_context: Boolean(o.repo),
-      include_permissions_instructions: Boolean(o.repo),
+      include_environment_context: Boolean(folder),
+      include_permissions_instructions: Boolean(folder),
       "skills.include_instructions": Boolean(o.image),
     };
     if (o.instructions) {
@@ -206,8 +213,8 @@ export async function runCodex(o: RunOptions): Promise<RunResult> {
     }
     let last: Error | undefined;
     for (const model of o.models) {
-      const args = ["exec", ...(o.resume ? ["resume"] : []), "--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "-m", model, ...credentialStore()];
-      if (!o.resume) args.push("-C", o.repo ?? empty);
+      const args = ["exec", ...(o.resume ? ["resume"] : []), "--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "-m", model, ...carriedSettings()];
+      if (!o.resume) args.push("-C", folder ?? empty);
       for (const f of off) args.push("--disable", f);
       for (const [k, v] of Object.entries(settings)) args.push("-c", `${k}=${toml(v)}`);
       if (process.env.CROSSCHECK_TEST_PROVIDER) args.push("-c", 'model_provider="test"', "-c", `model_providers.test=${process.env.CROSSCHECK_TEST_PROVIDER}`);

@@ -2,9 +2,12 @@
 
 *An EEZE Research project.*
 
-Ask one AI to value a company and you get a confident number. Crosscheck makes a second one try to break it first.
+Crosscheck puts two AIs on one team with a clear boss. Claude is the manager: it plans the job, splits it up, and decides. Astra, ChatGPT's top model, is the worker: it does the pieces it's handed and tries to break the answer before you rely on it.
 
-It's an MCP server that runs on your computer and plugs into the Claude app. Claude does the analysis. When the stakes are high, it sends its answer to Astra, ChatGPT's top model, through the Codex CLI. They argue for two rounds at most, Claude makes the final call, and the decision is saved.
+It's an MCP server that runs on your computer and plugs into the Claude app. Astra is reached through the Codex CLI.
+
+- **Work:** Claude writes a brief with checks the result must pass. Astra does the job, Claude reviews it, and weak work goes back, twice at most.
+- **Debate:** when the stakes are high, Astra attacks Claude's answer. They argue for two rounds at most, Claude makes the final call, and the decision is saved.
 
 It uses the Claude and ChatGPT plans you already pay for. There are no API keys.
 
@@ -15,13 +18,15 @@ flowchart LR
   Server --> Finance[Finance engine, local]
   Server --> Notes[(Shared notes)]
   Server --> SEC[SEC filings]
-  Server --> Guard[Privacy guard and daily cap] --> Codex[Codex CLI] --> Astra
+  Server -->|brief or claim| Guard[Privacy guard and daily cap] --> Codex[Codex CLI] --> Astra
+  Astra -->|result with evidence| Server
 ```
 
 ## What it does
 
 | Tool | Use |
 |---|---|
+| `astra_work`, `astra_revise` | Hand over a job, check it, send it back with corrections |
 | `astra_review`, `astra_rebut`, `debate_close` | Challenge an answer, argue back once, record the final call |
 | `value_dcf` | DCF with a sensitivity grid, market-implied growth and a 10,000-run Monte Carlo |
 | `value_comps` | Value from peer multiples |
@@ -68,6 +73,10 @@ npm run pack -- package
 
 **Slow answers don't get lost.** A hard review can take longer than the app allows for one tool call, so long work becomes a job that Claude collects later.
 
+**The manager can't be fooled by a tidy report.** Every job carries its own checks, and the worker has to give evidence for each one. Missing checks are flagged. Claude is told the work is unreviewed until it has looked for itself.
+
+**The worker can't break your project.** It gets a copy without secrets or bulky folders, and Claude gets back a patch to review.
+
 **The reviewer stays independent.** Astra has to work out its own answer before comparing. It's told to return nothing when nothing is wrong, because a critic that always finds something is useless.
 
 ## Privacy
@@ -75,7 +84,7 @@ npm run pack -- package
 - Card numbers, SSNs, account numbers, emails and keys are removed before anything goes to Astra. This is pattern matching, so treat it as a backup.
 - Text that looks like a list of bank transactions is refused.
 - Notes in `personal` never go to Astra or GitHub.
-- Text reviews give Codex no shell. Code reviews give it a read-only one. Read-only limits changes, but it doesn't stop Codex reading files outside the project.
+- Text reviews and text jobs give Codex no shell. Code reviews give it a read-only one. Jobs with files can only write in their own folder. These limits stop changes, but they don't stop Codex reading files elsewhere on the computer.
 - Sync refuses public GitHub repos.
 
 ## Limits

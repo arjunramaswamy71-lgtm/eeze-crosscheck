@@ -1,7 +1,7 @@
 // Drives the built server through a real MCP client and the real Codex CLI, with a fake model behind it.
 // Needs CROSSCHECK_E2E_CODEX (path to codex) and `npm run build`. Skipped otherwise.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,8 +29,22 @@ before(async () => {
       if (delay) await new Promise((x) => setTimeout(x, delay));
       if (mode === "old-codex" && /6\.[23]/.test(body.model)) return void r.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: `The '${body.model}' model requires a newer version of Codex. Please upgrade to the latest app or CLI and try again.`, type: "invalid_request_error" } }));
       if (mode === "no-astra-6.3" && body.model === "gpt-6.3-astra") return void r.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account.", type: "invalid_request_error" } }));
+      const format = JSON.stringify(body.text?.format ?? "");
+      const working = format.includes("assumptions");
+      const asked = JSON.stringify(body.input.filter((x: any) => x.role === "user"));
+      const acted = body.input.some((x: any) => /tool_call_output|function_call_output/.test(x.type));
+      if (working && asked.includes("EDIT-THE-FILE") && !acted) {
+        // Behave like a real worker: change a file through Codex's own sandboxed shell.
+        const cmd = "echo 'print(2)' > a.py; cat a.py";
+        const item = (body.tools ?? []).some((t: any) => t.name === "exec_command")
+          ? { type: "function_call", name: "exec_command", call_id: "c1", id: "f1", arguments: JSON.stringify({ cmd }) }
+          : { type: "custom_tool_call", name: "exec", namespace: "functions", call_id: "c1", id: "f1", status: "completed", input: `const r = await tools.exec_command({ cmd: ${JSON.stringify(cmd)} }); text(JSON.stringify(r));` };
+        r.writeHead(200, { "content-type": "text/event-stream" });
+        for (const o of [{ type: "response.created", response: { id: "r" } }, { type: "response.output_item.done", item }, { type: "response.completed", response: { id: "r", usage: { input_tokens: 10, input_tokens_details: { cached_tokens: 0 }, output_tokens: 1, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 11 } } }]) r.write(`event: ${o.type}\ndata: ${JSON.stringify(o)}\n\n`);
+        return void r.end();
+      }
       const second = JSON.stringify(body.text?.format ?? "").includes("still_open");
-      const text = second ? JSON.stringify({ verdict: "agree", confidence: 90, summary: "Fair.", conceded: ["A1"], still_open: [] })
+      const text = working ? JSON.stringify({ status: "done", result: "Here it is.", checks: [{ item: "It prints 2", met: !asked.includes("UNMET"), evidence: "ran it" }], assumptions: [], questions: [] }) : second ? JSON.stringify({ verdict: "agree", confidence: 90, summary: "Fair.", conceded: ["A1"], still_open: [] })
         : one(mode === "clean" ? [] : [{ id: "A1", severity: "high", problem: "Tax is missing.", fix: "Apply 21%." }]);
       r.writeHead(200, { "content-type": "text/event-stream" });
       const s = (o: any) => r.write(`event: ${o.type}\ndata: ${JSON.stringify(o)}\n\n`);
@@ -45,7 +59,7 @@ before(async () => {
   client = new Client({ name: "test", version: "1" });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: ["dist/server.mjs"], env: {
     PATH: process.env.PATH!, HOME: root, CODEX_HOME: join(root, "codex"), NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1", OPENAI_API_KEY: "sk-should-never-be-used",
-    CROSSCHECK_HOME: join(root, "home"), CROSSCHECK_CODEX_PATH: codex, CROSSCHECK_WAIT_MS: "12000", CROSSCHECK_DAILY_UNITS: "18",
+    CROSSCHECK_HOME: join(root, "home"), CROSSCHECK_CODEX_PATH: codex, CROSSCHECK_WAIT_MS: "12000", CROSSCHECK_DAILY_UNITS: "28",
     CROSSCHECK_TEST_PROVIDER: `{name="t",base_url="http://127.0.0.1:${port}/v1",wire_api="responses"}`,
   } }));
 });
@@ -59,7 +73,7 @@ const claim = { title: "Robinhood value", subject: "valuation", claim: "EV is 10
 
 test("every tool is listed with a schema", opts, async () => {
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 14);
+  assert.equal(tools.length, 16);
   console.log(`tool definitions: about ${Math.round(JSON.stringify(tools).length / 4)} tokens`);
 });
 test("a full debate: review, rebut, stop at two rounds, close, remember", opts, async () => {
@@ -112,6 +126,28 @@ test("code reviews get a read-only shell, text reviews get none", opts, async ()
   assert.ok(!r.error, r.text);
   assert.ok(offered());
   assert.ok(JSON.stringify(requests.at(-1)).includes("read-only"));
+});
+test("a project job is done on a copy and comes back as a patch", opts, async () => {
+  const project = join(root, "project"); mkdirSync(join(project, "node_modules"), { recursive: true });
+  for (const [f, t] of [["a.py", "print(1)\n"], [".env", "KEY=1"], ["node_modules/x.js", "x"]]) writeFileSync(join(project, f), t);
+  const a = await call("astra_work", { title: "Print two", brief: "EDIT-THE-FILE so it prints 2", done_when: ["It prints 2", "Nothing else changes"], project_path: project });
+  assert.ok(!a.error, a.text);
+  assert.match(a.text, /-print\(1\)[\s\S]*\+print\(2\)/, a.text);
+  assert.match(a.text, /1 of your 2 checks weren't reported/); assert.match(a.text, /unreviewed/);
+  assert.equal(readFileSync(join(project, "a.py"), "utf8"), "print(1)\n", "the real project must not change");
+  const id = a.text.match(/Work (\w+)/)![1], copy = join(root, "home", "work", id);
+  assert.ok(!existsSync(join(copy, ".env")) && !existsSync(join(copy, "node_modules")));
+  assert.match(JSON.stringify(requests.at(-1)), /You are the worker/);
+  const b = await call("astra_revise", { work_id: id, feedback: "Add a comment." });
+  assert.match(b.text, /1 left/); assert.match(JSON.stringify(requests.at(-1)), /EDIT-THE-FILE[\s\S]*Add a comment/);
+  await call("astra_revise", { work_id: id, feedback: "Again." });
+  assert.match((await call("astra_revise", { work_id: id, feedback: "Third time." })).text, /2 times at most/);
+});
+test("a writing job gets no shell, and failed checks stand out", opts, async () => {
+  const r = await call("astra_work", { title: "Draft", brief: "UNMET on purpose", done_when: ["It prints 2"], size: "small" });
+  assert.match(r.text, /NOT MET/); assert.match(r.text, /gpt-6\.2-sol/);
+  assert.ok(!/exec_command\(args|"name":"exec_command"/.test(JSON.stringify([requests.at(-1).tools, requests.at(-1).input[0]])));
+  assert.match((await call("astra_work", { title: "x", brief: "y", done_when: ["z"], context: "12/01 a 4.50\n12/02 b 1.20\n12/03 c 9.99\n12/04 d 3.00" })).text, /totals per category/);
 });
 test("transactions, personal notes and over-budget calls are refused", opts, async () => {
   const n = requests.length;
