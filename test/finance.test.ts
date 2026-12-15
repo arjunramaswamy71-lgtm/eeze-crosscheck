@@ -27,6 +27,11 @@ test("sensitivity centre is the base case and value falls as the discount rate r
   near(t.perShare[2][2]!, dcf(base).perShare);
   assert.ok(t.perShare[0][2]! > t.perShare[4][2]!);
 });
+test("sensitivity changes only the discount rate, not the terminal return on capital", () => {
+  const i = { ...base, price: undefined };
+  near(sensitivity(i).perShare[4][2]!, dcf({ ...i, wacc: 0.12, terminalRoic: 0.1 }).perShare);
+  near(sensitivity(i).perShare[4][2]!, 24.769723, 1e-6);
+});
 test("Monte Carlo repeats exactly and is centred near the base case", () => {
   const a = monteCarlo(base);
   assert.deepEqual(a, monteCarlo(base));

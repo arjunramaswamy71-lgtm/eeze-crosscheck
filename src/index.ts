@@ -17,7 +17,7 @@ import * as memory from "./memory.ts";
 
 ensureDirs();
 
-const server = new McpServer({ name: "eeze-crosscheck", version: "1.1.0" }, {
+const server = new McpServer({ name: "eeze-crosscheck", version: "1.1.1" }, {
   instructions: `Claude is the manager: it owns the goal, the plan, the judgement and the final answer. Astra (ChatGPT's model) is the worker and the second opinion. Crosscheck also has a local finance engine and shared notes.
 - Start of real work on a project, company or finance question: memory_search first.
 - Manage: for a job with several parts, make the plan yourself, then sort the parts. Keep strategy, judgement calls, anything needing this chat, and small tasks. Hand clear, checkable, time-consuming parts to astra_work: building a module, crunching a dataset, writing tests, first drafts of long material. Briefing costs usage too, so don't delegate what you could do in a few lines.
@@ -90,7 +90,7 @@ server.registerTool("value_dcf", { title: "Value a company (DCF)", description: 
     revenue: money.describe("Last 12 months"), growth: z.array(rate).min(1).max(20).describe("One rate per forecast year"),
     operating_margin: z.array(rate).min(1).max(20).describe("One per year; the last one repeats"), tax_rate: rate.default(0.21),
     sales_to_capital: z.number().describe("Extra revenue per extra dollar invested"), wacc: rate, terminal_growth: rate,
-    terminal_roic: rate.optional().describe("Defaults to the discount rate, meaning no excess returns forever"),
+    terminal_roic: rate.optional().describe("Defaults to the base discount rate and stays fixed in the sensitivity grid and simulation"),
     net_cash: money.describe("Cash minus debt; exclude customer cash"), diluted_shares: z.number(), price: z.number().optional(), mid_year: z.boolean().default(true),
   }, annotations: local },
   async (a) => {

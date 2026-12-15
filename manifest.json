@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "eeze-crosscheck",
   "display_name": "EEZE Crosscheck",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Claude manages, Astra works: delegation, debate, finance models and shared notes, inside Claude.",
   "long_description": "Claude is the manager. Astra, through your ChatGPT plan and the Codex CLI, does the jobs Claude hands it, challenges valuations, models, maths and code, and makes images. The finance engine and notes run locally. No API keys.",
   "author": { "name": "Arjun Ramaswamy", "url": "https://www.linkedin.com/in/arjunramaswamy" },

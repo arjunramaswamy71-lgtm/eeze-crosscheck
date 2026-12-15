@@ -54,11 +54,12 @@ export function dcf(i: DcfInput) {
 export function sensitivity(i: DcfInput) {
   const waccs = [-0.02, -0.01, 0, 0.01, 0.02].map((d) => i.wacc + d);
   const growths = [-0.01, -0.005, 0, 0.005, 0.01].map((d) => i.terminalGrowth + d);
-  const roicGap = i.terminalRoic;
+  // Held at the base case, so each step changes only what the axis says.
+  const terminalRoic = i.terminalRoic ?? i.wacc;
   return {
-    wacc: waccs, terminalGrowth: growths,
+    heldFixed: { terminalRoic }, wacc: waccs, terminalGrowth: growths,
     perShare: waccs.map((wacc) => growths.map((terminalGrowth) => {
-      const c = { ...i, wacc, terminalGrowth, terminalRoic: roicGap };
+      const c = { ...i, wacc, terminalGrowth, terminalRoic };
       try { validate(c); } catch { return null; }
       return dcf(c).perShare;
     })),
@@ -89,16 +90,16 @@ function rng(seed: number) {
 }
 
 export function monteCarlo(i: DcfInput, sd = { growth: 0.04, margin: 0.03, wacc: 0.01 }, runs = 10_000, seed = 7) {
-  const z = rng(seed), out: number[] = [];
+  const z = rng(seed), out: number[] = [], terminalRoic = i.terminalRoic ?? i.wacc;
   while (out.length < runs) {
     const dg = z() * sd.growth, dm = z() * sd.margin;
     // Keep a one-point gap so a draw can't send the terminal value to infinity.
     const wacc = Math.max(i.wacc + z() * sd.wacc, i.terminalGrowth + 0.01);
-    out.push(dcf({ ...i, wacc, growth: i.growth.map((g) => Math.max(g + dg, -0.95)), operatingMargin: i.operatingMargin.map((m) => m + dm) }).perShare);
+    out.push(dcf({ ...i, wacc, terminalRoic, growth: i.growth.map((g) => Math.max(g + dg, -0.95)), operatingMargin: i.operatingMargin.map((m) => m + dm) }).perShare);
   }
   out.sort((a, b) => a - b);
   const q = (p: number) => out[Math.floor(p * (runs - 1))];
-  return { runs, seed, assumedSpread: sd, p10: q(0.1), p25: q(0.25), median: q(0.5), p75: q(0.75), p90: q(0.9), chanceAbovePrice: i.price ? out.filter((v) => v > i.price!).length / runs : null };
+  return { runs, seed, method: "Independent normal draws. One growth shock and one margin shock apply to every forecast year, plus one discount-rate shock. The spreads are assumptions, not measured, and terminal ROIC is held fixed.", assumedSpread: sd, p10: q(0.1), p25: q(0.25), median: q(0.5), p75: q(0.75), p90: q(0.9), chanceAbovePrice: i.price ? out.filter((v) => v > i.price!).length / runs : null };
 }
 
 export function warnings(i: DcfInput, r: ReturnType<typeof dcf>) {
