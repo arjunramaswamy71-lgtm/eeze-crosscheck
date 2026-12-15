@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "eeze-crosscheck",
   "display_name": "EEZE Crosscheck",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Finance models on your own computer, shared notes, and Astra as a second opinion, inside Claude.",
   "long_description": "Claude leads. Astra, through your ChatGPT plan and the Codex CLI, challenges valuations, models, maths and code, and makes images. The finance engine and notes run locally. No API keys.",
   "author": { "name": "Arjun Ramaswamy", "url": "https://www.linkedin.com/in/arjunramaswamy" },

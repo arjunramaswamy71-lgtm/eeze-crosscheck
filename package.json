@@ -1,6 +1,6 @@
 {
   "name": "eeze-crosscheck",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "An MCP server that lets Claude run finance models locally and have a second AI attack the result.",
   "type": "module",
   "license": "MIT",

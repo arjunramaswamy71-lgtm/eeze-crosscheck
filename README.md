@@ -33,7 +33,7 @@ flowchart LR
 
 ## Install
 
-You need the Claude desktop app and the [Codex CLI](https://github.com/openai/codex), signed in with ChatGPT:
+You need the Claude desktop app and Codex, signed in with ChatGPT. On Windows, the ChatGPT desktop app already includes Codex. Otherwise:
 
 ```
 npm install -g @openai/codex
