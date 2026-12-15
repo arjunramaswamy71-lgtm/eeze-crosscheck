@@ -69,3 +69,16 @@ test("the right generated image is picked", async () => {
   assert.match(newestImage("t1", 0)!, /t1/);
   assert.equal(newestImage("t1", Date.now() + 9999), undefined);
 });
+test("finds the Codex inside the ChatGPT app on Windows", { skip: process.platform !== "win32" && "Windows only" }, async () => {
+  const { mkdirSync, utimesSync, writeFileSync } = await import("node:fs");
+  const { findCodex } = await import("../src/codex.ts");
+  const root = mkdtempSync(join(tmpdir(), "cc-w-"));
+  const old = { PATH: process.env.PATH, APPDATA: process.env.APPDATA, LOCALAPPDATA: process.env.LOCALAPPDATA };
+  Object.assign(process.env, { PATH: "", APPDATA: root, LOCALAPPDATA: root });
+  for (const [d, t] of [["aaa", 2000], ["bbb", 1000]] as const) {
+    const dir = join(root, "OpenAI", "Codex", "bin", d);
+    mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "codex.exe"), ""); utimesSync(join(dir, "codex.exe"), t, t);
+  }
+  assert.match(findCodex().path, /aaa/);
+  Object.assign(process.env, old);
+});

@@ -27,6 +27,7 @@ before(async () => {
       if (q.method !== "POST") return void r.writeHead(404).end();
       const body = JSON.parse(b); requests.push(body);
       if (delay) await new Promise((x) => setTimeout(x, delay));
+      if (mode === "old-codex" && /6\.[23]/.test(body.model)) return void r.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: `The '${body.model}' model requires a newer version of Codex. Please upgrade to the latest app or CLI and try again.`, type: "invalid_request_error" } }));
       if (mode === "no-astra-6.3" && body.model === "gpt-6.3-astra") return void r.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account.", type: "invalid_request_error" } }));
       const second = JSON.stringify(body.text?.format ?? "").includes("still_open");
       const text = second ? JSON.stringify({ verdict: "agree", confidence: 90, summary: "Fair.", conceded: ["A1"], still_open: [] })
@@ -44,7 +45,7 @@ before(async () => {
   client = new Client({ name: "test", version: "1" });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: ["dist/server.mjs"], env: {
     PATH: process.env.PATH!, HOME: root, CODEX_HOME: join(root, "codex"), NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1", OPENAI_API_KEY: "sk-should-never-be-used",
-    CROSSCHECK_HOME: join(root, "home"), CROSSCHECK_CODEX_PATH: codex, CROSSCHECK_WAIT_MS: "3000", CROSSCHECK_DAILY_UNITS: "16",
+    CROSSCHECK_HOME: join(root, "home"), CROSSCHECK_CODEX_PATH: codex, CROSSCHECK_WAIT_MS: "12000", CROSSCHECK_DAILY_UNITS: "18",
     CROSSCHECK_TEST_PROVIDER: `{name="t",base_url="http://127.0.0.1:${port}/v1",wire_api="responses"}`,
   } }));
 });
@@ -91,15 +92,20 @@ test("falls back when the newest Astra isn't on the account yet", opts, async ()
   const r = await call("astra_review", { ...claim, claim: "fallback please" });
   assert.match(r.text, /gpt-6\.2-astra/); mode = "normal";
 });
+test("an older Codex still gets the best model it knows", opts, async () => {
+  mode = "old-codex";
+  const r = await call("astra_review", { ...claim, claim: "old build" });
+  assert.match(r.text, /gpt-6-astra/); mode = "normal";
+});
 test("slow answers hand back a job and finish later", opts, async () => {
-  delay = 5000;
+  delay = 16000;
   const a = await call("astra_review", { ...claim, claim: "slow one" });
   const id = a.text.match(/job_id "(\w+)"/)![1];
   assert.match((await call("job_result", { job_id: id })).text, /round 1/); delay = 0;
   assert.match((await call("job_result", { job_id: id })).text, /round 1/);
 });
 test("code reviews get a read-only shell, text reviews get none", opts, async () => {
-  const offered = () => JSON.stringify(requests.at(-1).input[0]).includes("exec_command(args");
+  const offered = () => /exec_command\(args|"name":"(exec_command|shell|shell_command)"/.test(JSON.stringify([requests.at(-1).tools, requests.at(-1).input[0]]));
   assert.ok(!offered());
   const repo = join(root, "repo"); mkdirSync(repo); writeFileSync(join(repo, "a.py"), "print(1)\n");
   const r = await call("astra_review", { ...claim, subject: "code", claim: "a.py is fine", repo_path: repo });
