@@ -1,0 +1,21 @@
+{
+  "manifest_version": "0.3",
+  "name": "eeze-crosscheck",
+  "display_name": "EEZE Crosscheck",
+  "version": "1.0.0",
+  "description": "Finance models on your own computer, shared notes, and Astra as a second opinion, inside Claude.",
+  "long_description": "Claude leads. Astra, through your ChatGPT plan and the Codex CLI, challenges valuations, models, maths and code, and makes images. The finance engine and notes run locally. No API keys.",
+  "author": { "name": "Arjun Ramaswamy", "url": "https://www.linkedin.com/in/arjunramaswamy" },
+  "icon": "icon.png",
+  "server": { "type": "node", "entry_point": "dist/server.mjs", "mcp_config": { "command": "node", "args": ["${__dirname}/dist/server.mjs"], "env": {
+    "CROSSCHECK_SEC_EMAIL": "${user_config.sec_email}", "CROSSCHECK_CODEX_PATH": "${user_config.codex_path}", "CROSSCHECK_DAILY_UNITS": "${user_config.daily_units}" } } },
+  "user_config": {
+    "sec_email": { "type": "string", "title": "Email for SEC filings", "description": "The SEC asks who is downloading filings. Sent only to the SEC.", "required": false, "default": "" },
+    "daily_units": { "type": "number", "title": "Daily ChatGPT usage cap", "description": "Quick check 1, standard 2, deep 4, image 6.", "required": false, "default": 40, "min": 1, "max": 500 },
+    "codex_path": { "type": "string", "title": "Codex location", "description": "Leave blank. Only needed if Codex can't be found.", "required": false, "default": "" }
+  },
+  "tools_generated": true,
+  "keywords": ["finance", "dcf", "mcp", "second opinion"],
+  "license": "MIT",
+  "compatibility": { "platforms": ["win32", "darwin", "linux"], "runtimes": { "node": ">=20.0.0" } }
+}

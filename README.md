@@ -1,0 +1,88 @@
+# EEZE Crosscheck
+
+*An EEZE Research project.*
+
+Ask one AI to value a company and you get a confident number. Crosscheck makes a second one try to break it first.
+
+It's an MCP server that runs on your computer and plugs into the Claude app. Claude does the analysis. When the stakes are high, it sends its answer to Astra, ChatGPT's top model, through the Codex CLI. They argue for two rounds at most, Claude makes the final call, and the decision is saved.
+
+It uses the Claude and ChatGPT plans you already pay for. There are no API keys.
+
+```mermaid
+flowchart LR
+  You --> Claude[Claude app]
+  Claude <--> Server[Crosscheck]
+  Server --> Finance[Finance engine, local]
+  Server --> Notes[(Shared notes)]
+  Server --> SEC[SEC filings]
+  Server --> Guard[Privacy guard and daily cap] --> Codex[Codex CLI] --> Astra
+```
+
+## What it does
+
+| Tool | Use |
+|---|---|
+| `astra_review`, `astra_rebut`, `debate_close` | Challenge an answer, argue back once, record the final call |
+| `value_dcf` | DCF with a sensitivity grid, market-implied growth and a 10,000-run Monte Carlo |
+| `value_comps` | Value from peer multiples |
+| `company_financials` | Five years plus the trailing 12 months from SEC filings |
+| `portfolio_check`, `budget_check` | Concentration, sectors, beta, rebalancing, savings goals |
+| `astra_image` | Images from the ChatGPT plan |
+| `memory_search`, `memory_save`, `memory_sync` | Shared notes as plain Markdown, backed up to a private repo |
+| `job_result`, `crosscheck_status` | Wait for slow answers, check the setup |
+
+## Install
+
+You need the Claude desktop app and the [Codex CLI](https://github.com/openai/codex), signed in with ChatGPT:
+
+```
+npm install -g @openai/codex
+codex login
+```
+
+1. Download `eeze-crosscheck.mcpb` and open it. Claude shows an install screen.
+2. Add your email if you want SEC filings, then turn the extension on.
+3. Ask Claude: **"Check my Crosscheck setup."**
+
+For Claude Code, run this in the project folder:
+
+```
+npm install
+npm run build
+npm run setup:code
+```
+
+## Design choices
+
+**Plan limits are the scarce resource.** Maths runs locally. Repeated questions come from a cache. Quick checks use a smaller model, a clean review skips round two, and a daily cap stops runaway use. Codex normally sends its own long instructions and tool list with each question, and Crosscheck removes most of that.
+
+**It can't bill you through an API key.** Keys are removed from the environment before Codex starts, and it refuses to run unless Codex is signed in with a ChatGPT plan. If you've bought ChatGPT credits, Codex may still use those.
+
+**Slow answers don't get lost.** A hard review can take longer than the app allows for one tool call, so long work becomes a job that Claude collects later.
+
+**The reviewer stays independent.** Astra has to work out its own answer before comparing. It's told to return nothing when nothing is wrong, because a critic that always finds something is useless.
+
+## Privacy
+
+- Card numbers, SSNs, account numbers, emails and keys are removed before anything goes to Astra. This is pattern matching, so treat it as a backup.
+- Text that looks like a list of bank transactions is refused.
+- Notes in `personal` never go to Astra or GitHub.
+- Text reviews give Codex no shell. Code reviews give it a read-only one. Read-only limits changes, but it doesn't stop Codex reading files outside the project.
+- Sync refuses public GitHub repos.
+
+## Limits
+
+- It can't record chats on its own. Claude saves what matters when it decides to or when you ask.
+- It needs the desktop app, so it doesn't work on a phone.
+- There are no live share prices.
+- A DCF is a poor fit for banks and brokers. Use peer multiples there.
+- Two models agreeing doesn't make something true. This isn't financial advice.
+
+## Tests
+
+`npm test` covers the finance maths, privacy rules, note syncing and previews. The end-to-end tests run the built server through a real MCP client and the real Codex CLI with a fake model behind it:
+
+```
+npm run build
+CROSSCHECK_E2E_CODEX=/path/to/codex npm test
+```
