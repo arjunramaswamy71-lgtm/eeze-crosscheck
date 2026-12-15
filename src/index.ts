@@ -16,7 +16,7 @@ import * as memory from "./memory.ts";
 
 ensureDirs();
 
-const server = new McpServer({ name: "eeze-crosscheck", version: "1.0.0" }, {
+const server = new McpServer({ name: "eeze-crosscheck", version: "1.0.1" }, {
   instructions: `Claude leads and makes the final call. Crosscheck adds a local finance engine, shared notes, and Astra (ChatGPT's model) as a second opinion.
 - Start of real work on a project, company or finance question: memory_search first.
 - Numbers: use value_dcf, value_comps, portfolio_check or budget_check instead of mental arithmetic. They run locally and cost nothing.
@@ -107,7 +107,7 @@ server.registerTool("memory_sync", { title: "Back up notes", description: "Commi
 server.registerTool("crosscheck_status", { title: "Check the setup", description: "Shows whether Codex is found and signed in on the ChatGPT plan, and today's usage.", inputSchema: {}, annotations: local },
   async () => {
     let codex: object;
-    try { const c = findCodex(); const s = await loginState(c); codex = { found: c.path, signedInWithPlan: s.ok, status: s.text }; } catch (e) { codex = { problem: (e as Error).message }; }
+    try { const c = findCodex(); const s = await loginState(c); codex = { found: c.path, version: s.version, signedInWithPlan: s.ok, status: s.text }; } catch (e) { codex = { problem: (e as Error).message }; }
     return text({ codex, usageToday: { ...today(), dailyCap: config.dailyUnits }, folder: config.home, notes: memory.list().length, secEmailSet: Boolean(config.secEmail) });
   });
 

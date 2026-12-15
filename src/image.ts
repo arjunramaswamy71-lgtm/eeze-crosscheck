@@ -50,7 +50,7 @@ export async function makeImage(prompt: string, shape: string, references: strin
   assertBudget("image");
   const started = Date.now() - 2000;
   const r = await runCodex({
-    models: ["gpt-6.2-sol", "gpt-6.3-astra"], effort: "low", image: true, attachments: references,
+    models: ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra"], effort: "low", image: true, attachments: references,
     prompt: `$imagegen\nUse the built-in image generation tool exactly once to make one ${shape} image. Leave the file in its default location. Then reply with the single word done.\n\nImage: ${redact(prompt).text}`,
   });
   record("image", r.usage);

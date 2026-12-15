@@ -11,9 +11,10 @@ export type Depth = "quick" | "standard" | "deep";
 export const SUBJECTS = ["valuation", "model", "math", "code", "decision", "other"] as const;
 export type Subject = (typeof SUBJECTS)[number];
 
-const ASTRA = ["gpt-6.3-astra", "gpt-6.2-astra"];
+// Older Codex builds and slower rollouts only know the earlier models.
+const ASTRA = ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6-astra"];
 const ROUTES: Record<Depth, Pick<RunOptions, "models" | "effort">> = {
-  quick: { models: ["gpt-6.2-sol", ...ASTRA], effort: "low" },
+  quick: { models: ["gpt-6.2-sol", "gpt-6.1-sol", ...ASTRA], effort: "low" },
   standard: { models: ASTRA, effort: "medium" },
   deep: { models: ASTRA, effort: "high" },
 };

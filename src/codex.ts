@@ -26,6 +26,14 @@ function nativeInNpm(root: string): string | undefined {
   }
 }
 
+/** The ChatGPT desktop app keeps its own Codex in a folder named by build, so take the newest. */
+function fromChatGptApp(): string | undefined {
+  const bin = join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "OpenAI", "Codex", "bin");
+  if (!existsSync(bin)) return;
+  return readdirSync(bin).map((d) => join(bin, d, "codex.exe")).filter((f) => existsSync(f))
+    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+}
+
 function searchDirs() {
   const h = homedir();
   const dirs = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
@@ -69,7 +77,9 @@ export function findCodex(): Codex {
       return { command: native ?? shim, prefix: [], path: native ?? shim };
     }
   }
-  throw new Error("Codex CLI not found. Install it with `npm install -g @openai/codex`, run `codex login`, or set its path in the extension settings.");
+  const app = win ? fromChatGptApp() : undefined;
+  if (app) return { command: app, prefix: [], path: app };
+  throw new Error("Codex not found. Install it with `npm install -g @openai/codex`, run `codex login`, or set its path in the extension settings.");
 }
 
 function childEnv() {
@@ -103,7 +113,8 @@ function exec(codex: Codex, args: string[], input: string, timeoutMs: number, on
 export async function loginState(codex = findCodex()) {
   const r = await exec(codex, ["login", "status"], "", 20_000);
   const text = `${r.out}\n${r.err}`.trim();
-  return { ok: /logged in using chatgpt/i.test(text), text: text.split("\n").find((l) => /logged in/i.test(l)) ?? text.slice(0, 200) };
+  const version = (await exec(codex, ["--version"], "", 20_000)).out.trim();
+  return { version, ok: /logged in using chatgpt/i.test(text), text: text.split("\n").find((l) => /logged in/i.test(l)) ?? text.slice(0, 200) };
 }
 
 let planLogin = false;
