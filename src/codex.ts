@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { config } from "./config.ts";
 
 export interface Codex { command: string; prefix: string[]; path: string }
@@ -26,12 +27,15 @@ function nativeInNpm(root: string): string | undefined {
   }
 }
 
-/** The ChatGPT desktop app keeps its own Codex in a folder named by build, so take the newest. */
-function fromChatGptApp(): string | undefined {
+/** Windows: the ChatGPT app's own Codex, both the copy it leaves in AppData and the one inside its package. */
+function chatGptAppCopies(): string[] {
   const bin = join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "OpenAI", "Codex", "bin");
-  if (!existsSync(bin)) return;
-  return readdirSync(bin).map((d) => join(bin, d, "codex.exe")).filter((f) => existsSync(f))
-    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+  const apps = join(process.env.ProgramFiles ?? "C:\\Program Files", "WindowsApps");
+  const list = (dir: string) => { try { return readdirSync(dir); } catch { return []; } };
+  return [
+    ...list(bin).map((d) => join(bin, d, "codex.exe")),
+    ...list(apps).filter((d) => d.startsWith("OpenAI.Codex_")).map((d) => join(apps, d, "app", "resources", "codex.exe")),
+  ];
 }
 
 function searchDirs() {
@@ -50,36 +54,69 @@ function searchDirs() {
   return [...new Set(dirs)];
 }
 
-export function findCodex(): Codex {
-  if (config.codexPath) {
-    if (!existsSync(config.codexPath)) throw new Error(`Codex path in settings doesn't exist: ${config.codexPath}`);
-    if (/\.(cmd|ps1|bat)$/i.test(config.codexPath)) {
-      const exe = nativeInNpm(join(dirname(config.codexPath), "node_modules"));
-      if (exe) return { command: exe, prefix: [], path: exe };
-    }
-    return /\.m?js$/.test(config.codexPath)
-      ? { command: process.execPath, prefix: [config.codexPath], path: config.codexPath }
-      : { command: config.codexPath, prefix: [], path: config.codexPath };
-  }
+/** Every Codex on this computer that might work. */
+export function candidates(): Codex[] {
+  const paths: string[] = [];
+  // Some builds of the extension carry their own copy.
+  const bundled = nativeInNpm(join(dirname(fileURLToPath(import.meta.url)), "..", "codex"));
+  if (bundled) paths.push(bundled);
   for (const dir of searchDirs()) {
     if (win) {
-      const exe = join(dir, "codex.exe");
-      if (existsSync(exe)) return { command: exe, prefix: [], path: exe };
-      const modules = join(dir, "node_modules");
-      const native = existsSync(join(dir, "codex.cmd")) ? nativeInNpm(modules) : undefined;
-      if (native) return { command: native, prefix: [], path: native };
+      if (existsSync(join(dir, "codex.cmd"))) paths.push(nativeInNpm(join(dir, "node_modules")) ?? "");
+      paths.push(join(dir, "codex.exe"));
     } else {
       const shim = join(dir, "codex");
       if (!existsSync(shim) || statSync(shim).isDirectory()) continue;
       const real = realpathSync(shim);
       // npm's shim needs `node` on PATH, so go straight to the binary it wraps.
-      const native = real.endsWith(".js") ? nativeInNpm(join(real, "../../../..")) : undefined;
-      return { command: native ?? shim, prefix: [], path: native ?? shim };
+      paths.push((real.endsWith(".js") ? nativeInNpm(join(real, "../../../..")) : undefined) ?? shim);
     }
   }
-  const app = win ? fromChatGptApp() : undefined;
-  if (app) return { command: app, prefix: [], path: app };
-  throw new Error("Codex not found. Install it with `npm install -g @openai/codex`, run `codex login`, or set its path in the extension settings.");
+  if (win) paths.push(...chatGptAppCopies());
+  return [...new Set(paths)].filter((p) => p && existsSync(p)).map((p) => ({ command: p, prefix: [], path: p }));
+}
+
+export function newer(a: string, b: string) {
+  const parts = (v: string) => {
+    const m = v.match(/(\d+)\.(\d+)\.(\d+)(?:-[a-z]+\.([\d.]+))?/);
+    // A release outranks its own alphas.
+    return m ? [+m[1], +m[2], +m[3], ...(m[4] ? m[4].split(".").map(Number) : [Infinity])] : [0];
+  };
+  const x = parts(a), y = parts(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? 0) - (y[i] ?? 0);
+    if (d) return d > 0;
+  }
+  return false;
+}
+
+function fixedPath(path: string): Codex {
+  if (!existsSync(path)) throw new Error(`Codex path in settings doesn't exist: ${path}`);
+  const real = /\.(cmd|ps1|bat)$/i.test(path) ? nativeInNpm(join(dirname(path), "node_modules")) ?? path : path;
+  return /\.m?js$/.test(real) ? { command: process.execPath, prefix: [real], path: real } : { command: real, prefix: [], path: real };
+}
+
+let chosen: Codex | undefined;
+/** Newest Codex that actually starts, because only recent versions can reach the newest Astra. */
+export async function findCodex(): Promise<Codex> {
+  if (config.codexPath) return fixedPath(config.codexPath);
+  if (chosen && existsSync(chosen.path)) return chosen;
+  let best: { codex: Codex; version: string } | undefined;
+  for (const codex of candidates()) {
+    // Windows refuses to start some packaged copies. Skip those.
+    const version = await exec(codex, ["--version"], "", 20_000).then((r) => (r.code === 0 ? r.out.trim() : ""), () => "");
+    if (version && (!best || newer(version, best.version))) best = { codex, version };
+  }
+  if (!best) throw new Error("Codex not found. Install it with `npm install -g @openai/codex`, run `codex login`, or set its path in the extension settings.");
+  return (chosen = best.codex);
+}
+
+/** We skip the user's Codex config, but still need to know where it keeps the sign-in. */
+function credentialStore(): string[] {
+  try {
+    const m = readFileSync(join(process.env.CODEX_HOME || join(homedir(), ".codex"), "config.toml"), "utf8").match(/^cli_auth_credentials_store\s*=\s*"(file|keyring|auto)"/m);
+    return m ? ["-c", `cli_auth_credentials_store="${m[1]}"`] : [];
+  } catch { return []; }
 }
 
 function childEnv() {
@@ -110,7 +147,7 @@ function exec(codex: Codex, args: string[], input: string, timeoutMs: number, on
   });
 }
 
-export async function loginState(codex = findCodex()) {
+export async function loginState(codex: Codex) {
   const r = await exec(codex, ["login", "status"], "", 20_000);
   const text = `${r.out}\n${r.err}`.trim();
   const version = (await exec(codex, ["--version"], "", 20_000)).out.trim();
@@ -143,7 +180,7 @@ export interface RunOptions {
 export interface RunResult { threadId: string; text: string; model: string; usage: { input: number; cached: number; output: number } }
 
 export async function runCodex(o: RunOptions): Promise<RunResult> {
-  const codex = findCodex();
+  const codex = await findCodex();
   await requirePlanLogin(codex);
   const scratch = mkdtempSync(join(tmpdir(), "crosscheck-"));
   try {
@@ -169,7 +206,7 @@ export async function runCodex(o: RunOptions): Promise<RunResult> {
     }
     let last: Error | undefined;
     for (const model of o.models) {
-      const args = ["exec", ...(o.resume ? ["resume"] : []), "--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "-m", model];
+      const args = ["exec", ...(o.resume ? ["resume"] : []), "--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "-m", model, ...credentialStore()];
       if (!o.resume) args.push("-C", o.repo ?? empty);
       for (const f of off) args.push("--disable", f);
       for (const [k, v] of Object.entries(settings)) args.push("-c", `${k}=${toml(v)}`);

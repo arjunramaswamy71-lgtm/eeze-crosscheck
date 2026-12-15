@@ -70,15 +70,26 @@ test("the right generated image is picked", async () => {
   assert.equal(newestImage("t1", Date.now() + 9999), undefined);
 });
 test("finds the Codex inside the ChatGPT app on Windows", { skip: process.platform !== "win32" && "Windows only" }, async () => {
-  const { mkdirSync, utimesSync, writeFileSync } = await import("node:fs");
-  const { findCodex } = await import("../src/codex.ts");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const { candidates } = await import("../src/codex.ts");
   const root = mkdtempSync(join(tmpdir(), "cc-w-"));
   const old = { PATH: process.env.PATH, APPDATA: process.env.APPDATA, LOCALAPPDATA: process.env.LOCALAPPDATA };
   Object.assign(process.env, { PATH: "", APPDATA: root, LOCALAPPDATA: root });
-  for (const [d, t] of [["aaa", 2000], ["bbb", 1000]] as const) {
+  for (const d of ["aaa", "bbb"]) {
     const dir = join(root, "OpenAI", "Codex", "bin", d);
-    mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "codex.exe"), ""); utimesSync(join(dir, "codex.exe"), t, t);
+    mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "codex.exe"), "");
   }
-  assert.match(findCodex().path, /aaa/);
+  assert.equal(candidates().filter((c) => c.path.startsWith(root)).length, 2);
   Object.assign(process.env, old);
+});
+test("the newest Codex that starts wins, and broken ones are skipped", { skip: process.platform === "win32" && "uses shell scripts" }, async () => {
+  const { chmodSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { findCodex, newer } = await import("../src/codex.ts");
+  assert.ok(newer("codex-cli 0.177.4", "codex-cli 0.167.0-alpha.4.1"));
+  assert.ok(newer("0.167.0", "0.167.0-alpha.9") && newer("0.167.0-alpha.10", "0.167.0-alpha.9") && !newer("0.9.0", "0.10.0"));
+  const root = mkdtempSync(join(tmpdir(), "cc-v-")), old = process.env.PATH;
+  const make = (d: string, body: string) => { mkdirSync(join(root, d)); writeFileSync(join(root, d, "codex"), `#!/bin/sh\n${body}\n`); chmodSync(join(root, d, "codex"), 0o755); return join(root, d); };
+  process.env.PATH = [make("a", "echo codex-cli 900.1.0"), make("b", "echo codex-cli 900.2.0"), make("c", "echo codex-cli 999.0.0; exit 1")].join(":");
+  assert.match((await findCodex()).path, /\/b\/codex$/);
+  process.env.PATH = old;
 });

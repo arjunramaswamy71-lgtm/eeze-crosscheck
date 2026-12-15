@@ -33,7 +33,7 @@ flowchart LR
 
 ## Install
 
-You need the Claude desktop app and Codex, signed in with ChatGPT. On Windows, the ChatGPT desktop app already includes Codex. Otherwise:
+You need the Claude desktop app and Codex, signed in with ChatGPT. Crosscheck uses the newest Codex it can start, including the one inside the ChatGPT desktop app on Windows. If you don't have one:
 
 ```
 npm install -g @openai/codex
@@ -50,6 +50,14 @@ For Claude Code, run this in the project folder:
 npm install
 npm run build
 npm run setup:code
+```
+
+To build an extension that carries its own Codex, unpack an official platform package and pass its folder:
+
+```
+npm pack @openai/codex@0.177.4-win32-x64
+tar xzf openai-codex-0.177.4-win32-x64.tgz
+npm run pack -- package
 ```
 
 ## Design choices
